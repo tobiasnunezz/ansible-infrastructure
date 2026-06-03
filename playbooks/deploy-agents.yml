@@ -1,0 +1,104 @@
+---
+- name: Deploy monitoring agents on target nodes
+  hosts: monitored_nodes
+  become: yes
+  vars:
+    local_packages_dir: "./packages"
+    promtail_rpm: "promtail-latest.x86_64.rpm"
+    zabbix_agent2_rpm_el7: "zabbix-agent2-el7.x86_64.rpm"
+    zabbix_agent2_rpm_el9: "zabbix-agent2-el9.x86_64.rpm"
+    zabbix_agent2_rpm_el10: "zabbix-agent2-el10.x86_64.rpm"
+
+  tasks:
+    - name: Set package filename per OS version
+      set_fact:
+        zabbix_rpm: "{{ zabbix_agent2_rpm_el7 if ansible_distribution_major_version == '7'
+                       else zabbix_agent2_rpm_el9 if ansible_distribution_major_version == '9'
+                       else zabbix_agent2_rpm_el10 }}"
+
+    - name: Create temp directory on target
+      file:
+        path: /tmp/monitoring_install
+        state: directory
+        mode: "0755"
+
+    - name: Copy Zabbix Agent 2 RPM
+      copy:
+        src: "{{ local_packages_dir }}/{{ zabbix_rpm }}"
+        dest: "/tmp/monitoring_install/{{ zabbix_rpm }}"
+        mode: "0644"
+
+    - name: Copy Promtail RPM
+      copy:
+        src: "{{ local_packages_dir }}/{{ promtail_rpm }}"
+        dest: "/tmp/monitoring_install/{{ promtail_rpm }}"
+        mode: "0644"
+
+    - name: Install packages on EL7
+      shell: "rpm -Uvh --replacepkgs --replacefiles /tmp/monitoring_install/*.rpm"
+      when: ansible_distribution_major_version == "7"
+
+    - name: Install packages on EL9/10
+      dnf:
+        name: "/tmp/monitoring_install/{{ item }}"
+        state: present
+        disable_gpg_check: yes
+        disablerepo: "*"
+      loop:
+        - "{{ zabbix_rpm }}"
+        - "{{ promtail_rpm }}"
+      when: ansible_distribution_major_version in ["9", "10"]
+
+    - name: Configure Zabbix Agent 2
+      lineinfile:
+        path: /etc/zabbix/zabbix_agent2.conf
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+      loop:
+        - { regexp: "^Server=", line: "Server={{ monitoring_server_ip }}" }
+        - { regexp: "^ServerActive=", line: "ServerActive={{ monitoring_server_ip }}" }
+        - { regexp: "^Hostname=", line: "Hostname={{ inventory_hostname }}" }
+
+    - name: Deploy Promtail config
+      copy:
+        content: |
+          server:
+            http_listen_port: 9080
+          positions:
+            filename: /tmp/positions.yaml
+          clients:
+            - url: "{{ loki_url }}"
+          scrape_configs:
+            - job_name: journal
+              journal:
+                max_age: 12h
+                labels:
+                  job: systemd-journal
+                  host: "{{ inventory_hostname }}"
+              relabel_configs:
+                - source_labels: ["__journal__systemd_unit"]
+                  target_label: "systemd_unit"
+        dest: /etc/promtail/config.yml
+        mode: "0644"
+
+    - name: Enable and restart services
+      service:
+        name: "{{ item }}"
+        state: restarted
+        enabled: yes
+      loop:
+        - zabbix-agent2
+        - promtail
+
+    - name: Open Zabbix port in firewall
+      ansible.posix.firewalld:
+        port: 10050/tcp
+        permanent: yes
+        state: enabled
+        immediate: yes
+      ignore_errors: yes
+
+    - name: Clean up temp directory
+      file:
+        path: /tmp/monitoring_install
+        state: absent

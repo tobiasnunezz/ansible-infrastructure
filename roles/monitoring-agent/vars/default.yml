@@ -1,0 +1,7 @@
+---
+monitoring_packages:
+  - zabbix-agent2
+  - promtail
+offline_packages:
+  - zabbix-agent2-7.0.26.el10.x86_64.rpm
+  - promtail-3.6.11.x86_64.rpm

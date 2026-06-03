@@ -1,0 +1,15 @@
+---
+- name: Update Promtail config across all nodes
+  hosts: monitored_nodes
+  become: yes
+  tasks:
+    - name: Deploy updated Promtail config
+      template:
+        src: ../roles/monitoring-agent/templates/promtail.yml.j2
+        dest: /etc/promtail/config.yml
+        mode: "0644"
+
+    - name: Restart Promtail
+      service:
+        name: promtail
+        state: restarted

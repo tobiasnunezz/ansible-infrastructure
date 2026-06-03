@@ -1,0 +1,21 @@
+---
+- name: Include OS-specific variables
+  include_vars: "{{ item }}"
+  with_first_found:
+    - files:
+        - "{{ ansible_distribution }}{{ ansible_distribution_major_version }}.yml"
+        - default.yml
+      skip: true
+
+- name: Install monitoring packages
+  package:
+    name: "{{ monitoring_packages }}"
+    state: present
+  when: not offline_mode | default(false)
+
+- name: Copy packages for offline install
+  copy:
+    src: "{{ offline_package_dir }}/{{ item }}"
+    dest: "/tmp/{{ item }}"
+  loop: "{{ offline_packages }}"
+  when: offline_mode | default(false)
